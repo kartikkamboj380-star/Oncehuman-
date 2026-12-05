@@ -1,67 +1,90 @@
 
-name: Import Once Human XAPK
+name: Import Once Human APK
 
 on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "GitHub Release tag"
+        description: "Release tag"
         required: true
-        default: "once-human-1.0.50"
+        default: "once-human-import"
 
 permissions:
   contents: write
 
 jobs:
-  import:
+  download-and-import:
     runs-on: ubuntu-latest
     timeout-minutes: 360
 
     steps:
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl p7zip-full coreutils
+
       - name: Download Once Human
         env:
           DOWNLOAD_URL: ${{ secrets.ONCEHUMAN_DOWNLOAD_URL }}
         run: |
-          set -e
-          mkdir -p download parts
+          set -euo pipefail
 
           if [ -z "$DOWNLOAD_URL" ]; then
-            echo "Download URL secret is missing!"
+            echo "ERROR: ONCEHUMAN_DOWNLOAD_URL secret missing"
             exit 1
           fi
 
-          curl -fL \
-            --retry 3 \
-            --retry-delay 10 \
-            --connect-timeout 60 \
+          mkdir -p download parts
+
+          curl -fL --retry 3 \
+            --connect-timeout 30 \
+            --max-time 21600 \
             "$DOWNLOAD_URL" \
-            -o download/OnceHuman.xapk
+            -o download/OnceHuman.download
 
-          test -s download/OnceHuman.xapk
+          test -s download/OnceHuman.download
 
-      - name: Verify XAPK
+          echo "Downloaded file:"
+          ls -lh download/OnceHuman.download
+          file download/OnceHuman.download
+
+      - name: Validate archive
         run: |
-          set -e
-          file download/OnceHuman.xapk
-          unzip -t download/OnceHuman.xapk
-          ls -lh download/OnceHuman.xapk
+          set -euo pipefail
 
-      - name: Split XAPK into Release Parts
+          7z t download/OnceHuman.download
+
+      - name: Split into upload parts
         run: |
+          set -euo pipefail
+
           split -b 1900M \
-            -d -a 2 \
-            download/OnceHuman.xapk \
+            -d -a 3 \
+            download/OnceHuman.download \
             parts/OnceHuman.part
 
-          ls -lh parts/
+          cd parts
+          sha256sum OnceHuman.part* > SHA256SUMS.txt
 
-      - name: Upload to GitHub Release
+          ls -lh
+
+      - name: Create private GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag }}
           REPO: ${{ github.repository }}
         run: |
-          gh release create "$TAG" parts/* \
+          set -euo pipefail
+
+          gh release create "$TAG" \
+            parts/* \
             --repo "$REPO" \
-            --title "Once Human Android XAPK" \
-            --notes "Original Once Human XAPK split into 1.9GB parts. Reassemble parts in numerical order to restore the original XAPK."
+            --title "Once Human APK Import" \
+            --notes "Imported APK/XAPK archive. Download all parts and verify using SHA256SUMS.txt." \
+            --latest
+
+      - name: Import summary
+        run: |
+          echo "Import completed."
+          echo "Release: ${{ inputs.release_tag }}"
+          
