@@ -1,0 +1,67 @@
+
+name: Import Once Human XAPK
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag"
+        required: true
+        default: "once-human-1.0.50"
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Download Once Human
+        env:
+          DOWNLOAD_URL: ${{ secrets.ONCEHUMAN_DOWNLOAD_URL }}
+        run: |
+          set -e
+          mkdir -p download parts
+
+          if [ -z "$DOWNLOAD_URL" ]; then
+            echo "Download URL secret is missing!"
+            exit 1
+          fi
+
+          curl -fL \
+            --retry 3 \
+            --retry-delay 10 \
+            --connect-timeout 60 \
+            "$DOWNLOAD_URL" \
+            -o download/OnceHuman.xapk
+
+          test -s download/OnceHuman.xapk
+
+      - name: Verify XAPK
+        run: |
+          set -e
+          file download/OnceHuman.xapk
+          unzip -t download/OnceHuman.xapk
+          ls -lh download/OnceHuman.xapk
+
+      - name: Split XAPK into Release Parts
+        run: |
+          split -b 1900M \
+            -d -a 2 \
+            download/OnceHuman.xapk \
+            parts/OnceHuman.part
+
+          ls -lh parts/
+
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh release create "$TAG" parts/* \
+            --repo "$REPO" \
+            --title "Once Human Android XAPK" \
+            --notes "Original Once Human XAPK split into 1.9GB parts. Reassemble parts in numerical order to restore the original XAPK."
